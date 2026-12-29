@@ -127,7 +127,7 @@ dialog form{display:grid;gap:14px}
 </form></dialog>
 <dialog id="pd"><form id="pf">
   <h2>Colar meus dados</h2>
-  <label>Cola aqui o texto inteiro<textarea id="pt" rows="6" autocomplete="off"></textarea></label>
+  <label>Cola aqui a lista ou o texto inteiro<textarea id="pt" rows="8" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label>
   <p id="pw" hidden>Atenção: isso troca tudo que está neste aparelho pelos dados do texto.</p>
   <p id="pe" class="err" role="alert"></p>
   <div class="acts"><button>Usar esses dados</button><button type="button" class="plain" id="pc">Cancelar</button></div>
@@ -261,8 +261,24 @@ const commit=n=>{localStorage.setItem(KEY,JSON.stringify(n));D=n;refresh()};
 db={doc:p=>({set:async d=>{load();commit({...D,[p]:d})},delete:async()=>{load();const n={...D};delete n[p];commit(n)}})};
 
 const pack=()=>'DINHEIRO1:'+btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(D)))).replace(/=+$/,'')+':FIM';
+// Lista simples: "Mês 01/2027", "Salário; 2000", "Nome; valor; 6 de 15 | todo mês | só 12/2026".
+// As contas valem desde o mês anterior ao informado, pra ele também poder fechar aquele mês.
+function readList(t){const o={};let from=thisMonth(),salary=0,n=0;const bad=l=>{throw Error('Não entendi esta linha: '+l)};
+  const lines=t.split('\n').map(l=>l.replace(/[*\u0060\u200b-\u200f\ufeff]/g,'').replace(/\u00a0/g,' ').trim()).filter(Boolean);
+  for(const l of lines){const m=l.match(/^m[eê]s\s*:?\s*(\d{2})\/(\d{4})$/i);if(m){from=m[2]+'-'+m[1];if(!isM(from))bad(l)}}
+  const start=mk(idx(from)-1);
+  for(const l of lines){if(/^m[eê]s\s*:?\s*\d/i.test(l))continue;const p=l.split(';').map(x=>x.trim());if(p.length<2)bad(l);
+    const a=p[1]===''||p[1]==='?'?null:cents(p[1]);if(a!==null&&!isA(a))bad(l);
+    if(/^sal[aá]rio$/i.test(p[0])){salary=a||0;continue}
+    const b={name:p[0].slice(0,60),amount:a,day:null,start,end:null,total:null},k=p[2]||'';let q;
+    if(q=k.match(/^(\d+)\s*(?:de|\/)\s*(\d+)$/i)){if(+q[1]<1||+q[2]<+q[1]||+q[2]>480)bad(l);b.total=+q[2];b.end=mk(idx(from)+b.total-q[1])}
+    else if(q=k.match(/^s[oó]\s*(\d{2})\/(\d{4})$/i)){b.start=b.end=q[2]+'-'+q[1];b.total=1;if(!isM(b.end))bad(l)}
+    else if(k&&!/^todo m[eê]s$/i.test(k))bad(l);
+    o['bills/c'+(n++)+'-'+uid()]=b}
+  if(!salary)throw Error('Faltou a linha do salário. Copia a lista inteira.');
+  o['config/main']={salary,from};return o}
 const isM=m=>typeof m==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m),isA=a=>Number.isSafeInteger(a)&&a>=0;
-function unpack(t){const m=t.replace(/\s/g,'').match(/DINHEIRO1:([A-Za-z0-9+/]+):FIM/);if(!m)throw 0;
+function unpack(t){if(!/DINHEIRO1/i.test(t))return readList(t);const m=t.replace(/\s/g,'').match(/DINHEIRO1:([A-Za-z0-9+/]+):FIM/);if(!m)throw 0;
   const o=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]),c=>c.charCodeAt(0))));
   if(!isA(o['config/main']?.salary))throw 0;
   for(const[k,v]of Object.entries(o)){const c=k.split('/')[0];if(!/^(config|bills|paid|spends)\/[\w-]+$/.test(k)||!v||typeof v!=='object')throw 0;
@@ -274,7 +290,7 @@ $('cp').onclick=async()=>{const t=pack();try{await navigator.clipboard.writeText
 $('cc').onclick=()=>$('cd').close();
 const paste=()=>{$('pt').value='';$('pe').textContent='';$('pw').hidden=!S.config;$('pd').showModal()};
 $('ps').onclick=$('h1b').onclick=paste;$('pc').onclick=()=>$('pd').close();
-$('pf').onsubmit=async e=>{e.preventDefault();let o;try{o=unpack($('pt').value)}catch(x){$('pe').textContent='Esse texto não está completo. Copia ele inteiro, do DINHEIRO1 até o FIM.';return}
+$('pf').onsubmit=async e=>{e.preventDefault();let o;try{o=unpack($('pt').value)}catch(x){$('pe').textContent=x instanceof Error&&/^(Não|Faltou)/.test(x.message)?x.message:'Esse texto não está completo. Copia ele inteiro, do DINHEIRO1 até o FIM.';return}
   const old=D;month=null;if(await save(async()=>commit(o))){$('pd').close();toast('Pronto, seus dados estão aqui.',old['config/main']?async()=>commit(old):null)}};
 $('h2b').onclick=()=>{S.config={from:thisMonth()};$('sv').value='';$('se').textContent='';$('sd').showModal()};
 $('sd').addEventListener('close',()=>{if(!D['config/main'])S.config=null});
